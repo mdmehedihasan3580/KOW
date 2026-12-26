@@ -1,0 +1,20 @@
+{
+  "light": {
+    "background": "#F6F7F9",
+    "surface": "#FFFFFF",
+    "text": "#17191D",
+    "secondary": "#606876",
+    "border": "#E3E6EC",
+    "primary": "#275BFF",
+    "onPrimary": "#FFFFFF"
+  },
+  "dark": {
+    "background": "#101114",
+    "surface": "#1A1C20",
+    "text": "#F8F9FB",
+    "secondary": "#AFB6C2",
+    "border": "#33363D",
+    "primary": "#8CA9FF",
+    "onPrimary": "#101114"
+  }
+}

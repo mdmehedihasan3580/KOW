@@ -1,0 +1,6 @@
+{
+  "name": "KothaFlow",
+  "description": "Lightweight voice-to-organized-text studio powered by pluggable AI providers, designed for web and future Rust/Tauri desktop builds.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

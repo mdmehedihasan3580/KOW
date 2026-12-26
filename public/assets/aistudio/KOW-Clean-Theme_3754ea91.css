@@ -1,0 +1,18 @@
+:root, [data-theme="light"] {
+  --kow-background: #F6F7F9;
+  --kow-surface: #FFFFFF;
+  --kow-text: #17191D;
+  --kow-secondary: #606876;
+  --kow-border: #E3E6EC;
+  --kow-primary: #275BFF;
+  --kow-on-primary: #FFFFFF;
+}
+[data-theme="dark"] {
+  --kow-background: #101114;
+  --kow-surface: #1A1C20;
+  --kow-text: #F8F9FB;
+  --kow-secondary: #AFB6C2;
+  --kow-border: #33363D;
+  --kow-primary: #8CA9FF;
+  --kow-on-primary: #101114;
+}
