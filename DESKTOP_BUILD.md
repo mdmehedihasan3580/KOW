@@ -1,25 +1,33 @@
 # Building KOW as a Windows `.exe` (Rust + Tauri v2)
 
-## 1. Add your icon
-Copy your `KOW-Clean.ico` file to:
-```
-src-tauri/icons/icon.ico
-```
-*(If omitted, the GitHub Actions workflow automatically generates it from your uploaded `KOW-Clean-Icon` PNG.)*
+## 1. One-time GitHub Setting
+In your GitHub repo:
+**Settings → Actions → General → Workflow permissions** → select **Read and write permissions** → **Save**.
 
-## 2. Push to GitHub & Build `.exe`
-1. Push this repository to GitHub.
-2. Open the **Actions** tab → select **Build & Release Windows EXE** → click **Run workflow** (or push a tag like `v0.1.0` to auto-publish a GitHub Release).
-3. Download the compiled **`kow.exe`** or NSIS installer from the workflow artifacts or **Releases** page.
+## 2. Create a Release with a Version Tag
+1. Go to the **Actions** tab → click **Build & Release Windows EXE**.
+2. Click **Run workflow**.
+3. Enter your new version tag (e.g. `v0.1.0`, `v0.2.0`) and optional release notes.
+4. Click **Run workflow**.
 
-## 3. Global Shortcut & Direct Auto-Paste
-- Press **`Ctrl + Shift + Space`** anywhere in Windows (Chrome, WhatsApp, Word, VS Code, etc.) to open KOW and start recording.
+When finished, GitHub automatically creates the tag and publishes a **Release** containing:
+- `KOW-<version>-portable.exe` (standalone portable executable)
+- NSIS Windows installer `.exe`
+
+*(You can also trigger a release by pushing a tag directly: `git tag v0.1.0 && git push --tags`.)*
+
+## 3. App Icon (Optional)
+Copy your `KOW-Clean.ico` to `src-tauri/icons/icon.ico`.
+If omitted, the workflow generates it automatically from `public/assets/aistudio/KOW-Clean-Icon_a26c2a9e.png`.
+
+## 4. Global Shortcut & Direct Auto-Paste
+- Press **`Ctrl + Shift + Space`** anywhere in Windows to open KOW and start listening.
 - Press **`Ctrl + Shift + Space`** again (or click **Finish**).
-- KOW cleans and organizes your speech, hides itself so focus returns to your previous app, pastes directly at your cursor (`Ctrl + V`, layout-independent even on Bengali keyboards), and restores your previous clipboard.
+- KOW organizes your speech, returns focus to your previous app, pastes directly at your cursor (works on Bengali keyboard layouts too), and restores your previous clipboard.
 
-## 4. Connect Your Own AI
-Set any of these as Windows **User Environment Variables** before launching `kow.exe`:
-- `GEMINI_API_KEY` (fastest — single-step audio + organize)
+## 5. Connect Your Own AI
+Set any of these as Windows **User Environment Variables**:
+- `GEMINI_API_KEY`
 - `XAI_API_KEY` (Grok)
 - `OPENAI_API_KEY`
 - `GROQ_API_KEY`
