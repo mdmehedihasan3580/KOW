@@ -30,11 +30,28 @@ async function readJsonOrError<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
+const REQUEST_TIMEOUT_MS = 35000;
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Request timed out. Try again or switch to a faster AI model in Settings.');
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function fetchProviders(): Promise<ProviderInfo[]> {
   if (isTauriDesktop()) {
     return invokeRust<ProviderInfo[]>('get_providers');
   }
-  const response = await fetch('/api/providers');
+  const response = await fetchWithTimeout('/api/providers', {}, 12000);
   const data = await readJsonOrError<{ providers: ProviderInfo[] }>(response);
   return Array.isArray(data.providers) ? data.providers : [];
 }
@@ -52,7 +69,7 @@ export async function submitAudioDictation(params: {
   if (isTauriDesktop()) {
     return invokeRust<TranscribeAndOrganizeResult>('dictate_audio', { req: params });
   }
-  const response = await fetch('/api/dictate', {
+  const response = await fetchWithTimeout('/api/dictate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -72,7 +89,7 @@ export async function submitTextOrganization(params: {
   if (isTauriDesktop()) {
     return invokeRust<TranscribeAndOrganizeResult>('organize_text', { req: params });
   }
-  const response = await fetch('/api/organize', {
+  const response = await fetchWithTimeout('/api/organize', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

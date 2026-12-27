@@ -30,7 +30,7 @@ const ALLOWED_AUDIO_MIMES = new Set([
 ]);
 
 const VALID_PROVIDERS = new Set<ProviderId>(['gemini', 'grok', 'openai', 'groq', 'custom']);
-const VALID_STYLES = new Set<DictationStyle>(['clean', 'structured', 'email', 'chat', 'bullets']);
+const VALID_STYLES = new Set<DictationStyle>(['clean', 'structured', 'email', 'chat', 'bullets', 'ai_command']);
 const VALID_LANGUAGES = new Set<OutputLanguage>(['auto', 'bn', 'en', 'banglish']);
 
 const MAX_AUDIO_BASE64_BYTES = 18 * 1024 * 1024; // ~13.5 MB binary audio
@@ -38,6 +38,10 @@ const MAX_RAW_TEXT_CHARS = 24000;
 const MAX_DICTIONARY_WORDS = 60;
 const MAX_DICT_WORD_LEN = 60;
 const PROVIDER_TIMEOUT_MS = 45000;
+
+const GEMINI_FAST_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_PRIMARY_TIMEOUT_MS = 12000;
+const GEMINI_FALLBACK_TIMEOUT_MS = 18000;
 
 // Shared server-side Gemini clients (never exposed to browser).
 let geminiClient: GoogleGenAI | null = null;
@@ -47,7 +51,10 @@ function getGeminiClient(): GoogleGenAI {
   if (!geminiClient) {
     geminiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: GEMINI_FALLBACK_TIMEOUT_MS,
+      },
     });
   }
   return geminiClient;
@@ -58,7 +65,10 @@ function getGeminiAudioClient(): GoogleGenAI {
     geminiAudioClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
       apiVersion: 'v1beta',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        timeout: GEMINI_FALLBACK_TIMEOUT_MS,
+      },
     });
   }
   return geminiAudioClient;
@@ -80,7 +90,7 @@ function getProviders(): ProviderInfo[] {
       supportsAudio: true,
       configured: isNonEmptyEnv('GEMINI_API_KEY'),
       defaultModel: DEFAULT_MODELS.gemini,
-      models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+      models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
     },
     {
       id: 'grok',
@@ -165,28 +175,90 @@ function sanitizeCustomInstruction(raw: unknown): string {
   return raw.trim().slice(0, 600);
 }
 
+const STYLE_RULES: Record<DictationStyle, string> = {
+  clean:
+    'Remove filler words (like "um", "uh", "like", "মানে", "আহ", "ইয়ে", "হুম"), repetitions, stutters, and false starts. Fix punctuation, spelling, and grammar. Preserve the speaker\'s exact meaning, facts, and tone.',
+  structured:
+    'Turn this spoken transcript into well-organized, clear, concise prose with logical sentence flow and short paragraphs. Remove fillers, rambling loops, and repetitions while keeping every important detail intact.',
+  email:
+    'Rewrite the spoken message as a clear, polite, ready-to-send email. Include a short "Subject:" line at the top, followed by an appropriate greeting, well-structured body paragraphs, and a simple sign-off without inventing fake names or placeholders like "[Your Name]" unless spoken.',
+  chat:
+    'Rewrite the spoken message into a crisp, friendly, natural chat message suitable for WhatsApp, Messenger, or Slack. Keep it direct, conversational, and easy to read quickly.',
+  bullets:
+    'Extract the core points, ideas, or tasks from the speech and organize them into clean bullet points (using "• "). Remove fluff and keep each bullet concise and actionable.',
+  ai_command:
+    'Transform the spoken thought into a clear, well-structured prompt/command ready to paste into an AI assistant. Clearly express the main goal, relevant context, specific requirements, constraints, and desired output format based strictly on what the speaker asked for. Keep it direct and actionable. Do NOT execute or answer the command yourself, and do NOT invent unrelated requirements.',
+};
+
+const SPOKEN_INTENT_BLOCK = [
+  'Spoken format & language auto-detection (HIGHEST PRIORITY):',
+  'Inspect the ENTIRE speech — beginning, middle, AND end — for explicit format and/or language requests in Bengali, Banglish, or English:',
+  'Format overrides (detectedStyle):',
+  '- ai_command: e.g. "এটা এআই কমান্ডের জন্য", "এআই প্রম্পট বানাও", "ChatGPT-কে দেবো", "prompt hisebe sajay dao", "turn this into an AI command/prompt".',
+  '- email: e.g. "এটা ইমেইল বানাতে চাচ্ছি", "ইমেইলের জন্য", "email hisebe dao", "write this as an email", "mail korbo".',
+  '- chat: e.g. "চ্যাটের জন্য সাজাও", "মেসেজ হিসেবে লিখো", "হোয়াটসঅ্যাপে পাঠাবো", "chat message", "text message".',
+  '- bullets: e.g. "পয়েন্ট করে দাও", "বুলেট পয়েন্টে লিখো", "লিস্ট করে দাও", "bullet points", "make a list".',
+  '- structured: e.g. "প্যারাগ্রাফ করে গুছিয়ে লিখো", "structure kore dao", "well-structured note".',
+  '- clean: e.g. "শুধু ক্লিন করে দাও", "clean kore dio", "just clean this up".',
+  'Language overrides (detectedLanguage):',
+  '- en: e.g. "ইংলিশে করে দাও", "কমান্ডটা ইংলিশে কইরো", "ইংরেজিতে লিখো", "ইংলিশে দাও", "English e dao", "English e kore dao", "write this in English", "translate to English". Even if the rest of the speech is in Bengali, translate and write the ENTIRE final organized output strictly in natural, clear English.',
+  '- bn: e.g. "বাংলায় করে দাও", "বাংলায় লিখো", "Banglay dao", "in Bengali". Write the final output strictly in natural Bengali script (বাংলা).',
+  '- banglish: e.g. "বাংলিশে করে দাও", "বাংলিশে লিখো", "Banglish e dao", "write in Banglish". Write the final output in readable Banglish (Bengali in Latin letters).',
+  'CRITICAL RULES:',
+  '1. If an explicit format request is found, apply THAT format rule and report it in detectedStyle; otherwise use the default selected style.',
+  '2. If an explicit language request is found ANYWHERE in the speech, override the default language rule, write/translate the entire organized output in THAT language, and report it in detectedLanguage; otherwise follow the default language rule and report it in detectedLanguage.',
+  '3. REMOVE all spoken format/language meta-instruction phrases (e.g. "কমান্ডটা ইংলিশে কইরো", "এটা ইমেইল বানাতে চাচ্ছি", "ইংলিশে করে দাও") from the final organized text so only the actual content remains.',
+  '4. BILINGUAL COMPANION: Whenever the final organized output language differs from the primary language the user spoke (for example: user spoke Bengali and output is English, OR spoke English and output is Bengali, OR requested Banglish), ALSO write the exact same clean, organized version (with the same format rule, fillers and meta-commands removed) in the user\'s original spoken language inside "companionText", and set "companionLanguage" to that original language ("bn" or "en"). If no translation occurred (same language as spoken), set "companionText" to "" and "companionLanguage" to "auto".',
+].join('\n');
+
+function normalizeDetectedStyle(value: unknown, fallback: DictationStyle): DictationStyle {
+  if (typeof value === 'string' && VALID_STYLES.has(value as DictationStyle)) {
+    return value as DictationStyle;
+  }
+  return fallback;
+}
+
+function normalizeDetectedLanguage(value: unknown, fallback: OutputLanguage): OutputLanguage {
+  if (typeof value === 'string' && VALID_LANGUAGES.has(value as OutputLanguage)) {
+    return value as OutputLanguage;
+  }
+  return fallback;
+}
+
+function extractInlineMetaTags(
+  text: string,
+  fallbackStyle: DictationStyle,
+  fallbackLanguage: OutputLanguage,
+): { text: string; detectedStyle: DictationStyle; detectedLanguage: OutputLanguage } {
+  let remaining = text.trim();
+  let detectedStyle = fallbackStyle;
+  let detectedLanguage = fallbackLanguage;
+
+  const styleMatch = remaining.match(/^\s*\[\[STYLE:([a-z_]+)\]\]\s*/i);
+  if (styleMatch) {
+    const candidate = styleMatch[1].toLowerCase() as DictationStyle;
+    if (VALID_STYLES.has(candidate)) detectedStyle = candidate;
+    remaining = remaining.slice(styleMatch[0].length);
+  }
+  const langMatch = remaining.match(/^\s*\[\[LANG:([a-z_]+)\]\]\s*/i);
+  if (langMatch) {
+    const candidate = langMatch[1].toLowerCase() as OutputLanguage;
+    if (VALID_LANGUAGES.has(candidate)) detectedLanguage = candidate;
+    remaining = remaining.slice(langMatch[0].length);
+  }
+  return { text: remaining.trim(), detectedStyle, detectedLanguage };
+}
+
 function buildOrganizerPrompts(
   rawText: string,
   style: DictationStyle,
   language: OutputLanguage,
   dictionary: string[],
   customInstruction: string,
+  includeInlineTag = false,
 ): { systemInstruction: string; userPrompt: string } {
-  const styleInstructions: Record<DictationStyle, string> = {
-    clean:
-      'Remove filler words (like "um", "uh", "like", "মানে", "আহ", "ইয়ে", "হুম"), repetitions, stutters, and false starts. Fix punctuation, spelling, and grammar. Preserve the speaker\'s exact meaning, facts, and tone.',
-    structured:
-      'Turn this spoken transcript into well-organized, clear, concise prose with logical sentence flow and short paragraphs. Remove fillers, rambling loops, and repetitions while keeping every important detail intact.',
-    email:
-      'Rewrite the spoken message as a clear, polite, ready-to-send email. Include a short "Subject:" line at the top, followed by an appropriate greeting, well-structured body paragraphs, and a simple sign-off without inventing fake names or placeholders unless spoken.',
-    chat:
-      'Rewrite the spoken message into a crisp, friendly, natural chat message suitable for WhatsApp, Messenger, or Slack. Keep it direct, conversational, and easy to read quickly.',
-    bullets:
-      'Extract the core points, ideas, or tasks from the speech and organize them into clean bullet points (using "• "). Remove fluff and keep each bullet concise and actionable.',
-  };
-
   const languageInstructions: Record<OutputLanguage, string> = {
-    auto: 'Keep the exact primary language the speaker used. If they spoke Bengali, write natural standard Bengali script (বাংলা). If English, write English. If mixed Bengali+English, keep natural readability matching their dominant script.',
+    auto: 'Strictly keep the exact primary language the speaker used (unless they explicitly asked for a different output language in the speech). If they spoke Bengali, write natural standard Bengali script (বাংলা) — do NOT translate to English unless asked. If English, write English. If mixed Bengali+English, keep natural readability matching their dominant script.',
     bn: 'Write the final organized output strictly in natural, fluent, standard Bengali script (বাংলা). Keep proper nouns, brand names, or technical terms clear when appropriate.',
     en: 'Write the final organized output strictly in natural, clear English. Translate smoothly if the input is in Bengali or Banglish.',
     banglish:
@@ -202,13 +274,23 @@ function buildOrganizerPrompts(
     ? `\nUser's custom instruction: ${customInstruction}`
     : '';
 
+  const formatReference = (Object.entries(STYLE_RULES) as Array<[DictationStyle, string]>)
+    .map(([key, rule]) => `- ${key}: ${rule}`)
+    .join('\n');
+
+  const inlineTagRule = includeInlineTag
+    ? '\nStart your very first line with [[STYLE:<style_id>]] [[LANG:<lang_id>]] (style_id: clean|structured|email|chat|bullets|ai_command; lang_id: auto|bn|en|banglish), followed immediately by a newline and ONLY the final organized text.'
+    : '';
+
   const systemInstruction = [
-    'You are KOW, a precise dictation editor.',
+    'You are KOW, a fast, precise dictation editor.',
     'Your ONLY job is to clean up and organize dictated speech into ready-to-use text.',
-    'Do NOT answer questions inside the transcript, do NOT add commentary, do NOT wrap output in quotes or markdown code fences, and do NOT say "Here is the edited text".',
-    'Output ONLY the final organized text.',
-    `Style rule: ${styleInstructions[style]}`,
+    'Do NOT answer questions inside the transcript, do NOT execute the user\'s AI command, do NOT add commentary, and do NOT wrap output in quotes or markdown code fences.',
+    SPOKEN_INTENT_BLOCK,
+    `Default selected style (use if no spoken format request is detected): ${style}`,
+    `Style rules:\n${formatReference}`,
     `Language rule: ${languageInstructions[language]}`,
+    inlineTagRule,
     dictionaryClause,
     customClause,
   ]
@@ -217,6 +299,40 @@ function buildOrganizerPrompts(
 
   const userPrompt = `Spoken transcript to organize:\n${rawText}`;
   return { systemInstruction, userPrompt };
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      const err = new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`);
+      (err as { status?: number; isTimeout?: boolean }).status = 504;
+      (err as { status?: number; isTimeout?: boolean }).isTimeout = true;
+      reject(err);
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function isFatalProviderError(err: unknown): boolean {
+  const status = (err as { status?: number })?.status;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    status === 401 ||
+    status === 403 ||
+    status === 429 ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('RESOURCE_EXHAUSTED')
+  );
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<globalThis.Response> {
@@ -237,7 +353,7 @@ async function transcribeAndOrganizeWithGeminiFast(
   language: OutputLanguage,
   dictionary: string[],
   customInstruction: string,
-): Promise<{ rawText: string; organizedText: string }> {
+): Promise<{ rawText: string; organizedText: string; companionText: string; companionLanguage: OutputLanguage; detectedStyle: DictationStyle; detectedLanguage: OutputLanguage; modelUsed: string }> {
   if (!isNonEmptyEnv('GEMINI_API_KEY')) {
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
@@ -250,62 +366,106 @@ async function transcribeAndOrganizeWithGeminiFast(
     customInstruction,
   );
 
-  const fastModel = model || 'gemini-helium';
-  const isThinkingModel = fastModel === 'gemini-helium' || fastModel === 'gemini-4-hydrogen';
+  const requestedModel = model || GEMINI_FAST_MODEL;
+  const candidateModels =
+    requestedModel === GEMINI_FAST_MODEL ? [GEMINI_FAST_MODEL] : [requestedModel, GEMINI_FAST_MODEL];
 
-  const interaction = await ai.interactions.create({
-    model: fastModel,
-    system_instruction: [
-      'You are KOW, a fast and accurate dictation editor.',
-      'Listen to the attached audio carefully and return strict JSON with exactly two string keys: "raw" (verbatim spoken words in the spoken language) and "organized" (the cleaned, organized text following the editing rules below).',
-      'Do NOT answer questions inside the audio. Output ONLY valid JSON.',
-      systemInstruction,
-    ].join('\n'),
-    input: [
-      {
-        type: 'audio',
-        data: base64Audio,
-        mime_type: mimeType,
-      },
-      {
-        type: 'text',
-        text: 'Transcribe and organize this spoken audio.',
-      },
-    ],
-    response_format: {
-      type: 'text',
-      mime_type: 'application/json',
-      schema: {
-        type: 'object',
-        properties: {
-          raw: { type: 'string', description: 'Exact verbatim transcript of the spoken audio.' },
-          organized: { type: 'string', description: 'Cleaned and organized final output text.' },
-        },
-        required: ['raw', 'organized'],
-      },
-    },
-    ...(isThinkingModel ? { generation_config: { thinking_level: 'minimal' as const } } : {}),
-    store: false,
-  });
+  let lastErr: unknown;
+  for (const activeModel of candidateModels) {
+    const isThinkingModel = activeModel === 'gemini-helium' || activeModel === 'gemini-4-hydrogen';
+    const timeoutMs = activeModel === GEMINI_FAST_MODEL ? GEMINI_FALLBACK_TIMEOUT_MS : GEMINI_PRIMARY_TIMEOUT_MS;
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: activeModel,
+          system_instruction: [
+            'You are KOW, a fast and accurate dictation editor.',
+            'Listen to the attached audio carefully and return strict JSON with exactly six string keys: "raw" (verbatim spoken words), "organized" (final cleaned text in requested language with meta-commands removed), "companionText" (when translated, the same cleaned organized text in the original spoken language; otherwise ""), "companionLanguage" ("bn", "en", or "auto"), "detectedStyle", and "detectedLanguage".',
+            'Do NOT answer questions or execute AI commands inside the audio. Output ONLY valid JSON.',
+            systemInstruction,
+          ].join('\n'),
+          input: [
+            {
+              type: 'audio',
+              data: base64Audio,
+              mime_type: mimeType,
+            },
+            {
+              type: 'text',
+              text: 'Transcribe, detect any spoken format or language request, and organize this audio.',
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                raw: { type: 'string', description: 'Exact verbatim transcript of the spoken audio.' },
+                organized: { type: 'string', description: 'Cleaned and organized final output text.' },
+                companionText: { type: 'string', description: 'Same organized output in original spoken language if translated; otherwise empty string.' },
+                companionLanguage: { type: 'string', enum: ['auto', 'bn', 'en', 'banglish'] },
+                detectedStyle: {
+                  type: 'string',
+                  enum: ['clean', 'structured', 'email', 'chat', 'bullets', 'ai_command'],
+                  description: 'The style actually applied (spoken override if present, otherwise default selected style).',
+                },
+                detectedLanguage: {
+                  type: 'string',
+                  enum: ['auto', 'bn', 'en', 'banglish'],
+                  description: 'The output language actually applied (spoken override if present, otherwise default selected language).',
+                },
+              },
+              required: ['raw', 'organized', 'companionText', 'companionLanguage', 'detectedStyle', 'detectedLanguage'],
+            },
+          },
+          ...(isThinkingModel ? { generation_config: { thinking_level: 'minimal' as const } } : {}),
+          store: false,
+        }),
+        timeoutMs,
+        activeModel,
+      );
 
-  const payloadText = interaction.output_text?.trim() ?? '';
-  if (!payloadText) {
-    throw new Error('No speech could be detected in the recording.');
+      const payloadText = interaction.output_text?.trim() ?? '';
+      if (!payloadText) {
+        throw new Error('No speech could be detected in the recording.');
+      }
+
+      let parsed: { raw?: string; organized?: string; companionText?: string; companionLanguage?: string; detectedStyle?: string; detectedLanguage?: string };
+      try {
+        parsed = JSON.parse(payloadText) as { raw?: string; organized?: string; companionText?: string; companionLanguage?: string; detectedStyle?: string; detectedLanguage?: string };
+      } catch {
+        return { rawText: payloadText, organizedText: payloadText, companionText: '', companionLanguage: 'auto', detectedStyle: style, detectedLanguage: language, modelUsed: activeModel };
+      }
+
+      const rawText = typeof parsed.raw === 'string' ? parsed.raw.trim() : '';
+      const organizedText = typeof parsed.organized === 'string' ? parsed.organized.trim() : rawText;
+      const detectedStyle = normalizeDetectedStyle(parsed.detectedStyle, style);
+      const detectedLanguage = normalizeDetectedLanguage(parsed.detectedLanguage, language);
+      const companionCandidate = typeof parsed.companionText === 'string' ? parsed.companionText.trim() : '';
+      const companionText = companionCandidate && companionCandidate !== organizedText ? companionCandidate : '';
+      const companionLanguage = companionText ? normalizeDetectedLanguage(parsed.companionLanguage, 'auto') : 'auto';
+      if (!organizedText && !rawText) {
+        throw new Error('No speech could be detected in the recording.');
+      }
+      return {
+        rawText: rawText || organizedText,
+        organizedText: organizedText || rawText,
+        companionText,
+        companionLanguage,
+        detectedStyle,
+        detectedLanguage,
+        modelUsed: activeModel,
+      };
+    } catch (err) {
+      lastErr = err;
+      if (isFatalProviderError(err) || activeModel === GEMINI_FAST_MODEL) {
+        throw err;
+      }
+      // Retry immediately on gemini-3.5-flash-lite if a slower model timed out or stalled.
+    }
   }
-
-  let parsed: { raw?: string; organized?: string };
-  try {
-    parsed = JSON.parse(payloadText) as { raw?: string; organized?: string };
-  } catch {
-    return { rawText: payloadText, organizedText: payloadText };
-  }
-
-  const rawText = typeof parsed.raw === 'string' ? parsed.raw.trim() : '';
-  const organizedText = typeof parsed.organized === 'string' ? parsed.organized.trim() : rawText;
-  if (!organizedText && !rawText) {
-    throw new Error('No speech could be detected in the recording.');
-  }
-  return { rawText: rawText || organizedText, organizedText: organizedText || rawText };
+  throw lastErr instanceof Error ? lastErr : new Error('Gemini dictation failed.');
 }
 
 async function transcribeWithGemini(base64Audio: string, mimeType: string): Promise<string> {
@@ -313,21 +473,25 @@ async function transcribeWithGemini(base64Audio: string, mimeType: string): Prom
     throw new Error('GEMINI_API_KEY is not configured on the server.');
   }
   const audioAi = getGeminiAudioClient();
-  const result = await audioAi.interactions.create({
-    model: 'gemini-3.5-transcribe',
-    input: [
-      {
-        type: 'audio',
-        data: base64Audio,
-        mime_type: mimeType,
-      },
-      {
-        type: 'text',
-        text: 'Transcribe this audio accurately in the exact language spoken (Bengali, English, or mixed Banglish). Output only the transcript.',
-      },
-    ],
-    store: false,
-  });
+  const result = await withTimeout(
+    audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        {
+          type: 'audio',
+          data: base64Audio,
+          mime_type: mimeType,
+        },
+        {
+          type: 'text',
+          text: 'Transcribe this audio accurately in the exact language spoken (Bengali, English, or mixed Banglish). Output only the transcript.',
+        },
+      ],
+      store: false,
+    }),
+    GEMINI_FALLBACK_TIMEOUT_MS,
+    'gemini-3.5-transcribe',
+  );
 
   const text = result.output_text?.trim() ?? '';
   if (!text) {
@@ -520,36 +684,108 @@ async function organizeText(
   language: OutputLanguage,
   dictionary: string[],
   customInstruction: string,
-): Promise<string> {
+): Promise<{ organizedText: string; companionText: string; companionLanguage: OutputLanguage; detectedStyle: DictationStyle; detectedLanguage: OutputLanguage; modelUsed: string }> {
+  if (providerId === 'gemini') {
+    if (!isNonEmptyEnv('GEMINI_API_KEY')) {
+      throw new Error('GEMINI_API_KEY is not configured on the server.');
+    }
+    const { systemInstruction, userPrompt } = buildOrganizerPrompts(
+      rawText,
+      style,
+      language,
+      dictionary,
+      customInstruction,
+      false,
+    );
+    const ai = getGeminiClient();
+    const requestedModel = model || GEMINI_FAST_MODEL;
+    const candidateModels =
+      requestedModel === GEMINI_FAST_MODEL ? [GEMINI_FAST_MODEL] : [requestedModel, GEMINI_FAST_MODEL];
+
+    let lastErr: unknown;
+    for (const activeModel of candidateModels) {
+      const isThinkingModel = activeModel === 'gemini-helium' || activeModel === 'gemini-4-hydrogen';
+      const timeoutMs = activeModel === GEMINI_FAST_MODEL ? GEMINI_FALLBACK_TIMEOUT_MS : GEMINI_PRIMARY_TIMEOUT_MS;
+      try {
+        const result = await withTimeout(
+          ai.interactions.create({
+            model: activeModel,
+            input: userPrompt,
+            system_instruction: [
+              systemInstruction,
+              'Return strict JSON with exactly five string keys: "organized" (final cleaned text in requested language with meta-commands removed), "companionText" (when translated, the same cleaned organized text in the original spoken language; otherwise ""), "companionLanguage" ("bn", "en", or "auto"), "detectedStyle", and "detectedLanguage".',
+            ].join('\n'),
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  organized: { type: 'string' },
+                  companionText: { type: 'string' },
+                  companionLanguage: { type: 'string', enum: ['auto', 'bn', 'en', 'banglish'] },
+                  detectedStyle: {
+                    type: 'string',
+                    enum: ['clean', 'structured', 'email', 'chat', 'bullets', 'ai_command'],
+                  },
+                  detectedLanguage: {
+                    type: 'string',
+                    enum: ['auto', 'bn', 'en', 'banglish'],
+                  },
+                },
+                required: ['organized', 'companionText', 'companionLanguage', 'detectedStyle', 'detectedLanguage'],
+              },
+            },
+            ...(isThinkingModel ? { generation_config: { thinking_level: 'minimal' as const } } : {}),
+            store: false,
+          }),
+          timeoutMs,
+          activeModel,
+        );
+        const payload = result.output_text?.trim() ?? '';
+        if (!payload) {
+          throw new Error('Gemini returned an empty response.');
+        }
+        try {
+          const parsed = JSON.parse(payload) as { organized?: string; companionText?: string; companionLanguage?: string; detectedStyle?: string; detectedLanguage?: string };
+          const organizedText = typeof parsed.organized === 'string' && parsed.organized.trim()
+            ? parsed.organized.trim()
+            : payload;
+          const companionCandidate = typeof parsed.companionText === 'string' ? parsed.companionText.trim() : '';
+          const companionText = companionCandidate && companionCandidate !== organizedText ? companionCandidate : '';
+          const companionLanguage = companionText ? normalizeDetectedLanguage(parsed.companionLanguage, 'auto') : 'auto';
+          return {
+            organizedText,
+            companionText,
+            companionLanguage,
+            detectedStyle: normalizeDetectedStyle(parsed.detectedStyle, style),
+            detectedLanguage: normalizeDetectedLanguage(parsed.detectedLanguage, language),
+            modelUsed: activeModel,
+          };
+        } catch {
+          return { organizedText: payload, companionText: '', companionLanguage: 'auto', detectedStyle: style, detectedLanguage: language, modelUsed: activeModel };
+        }
+      } catch (err) {
+        lastErr = err;
+        if (isFatalProviderError(err) || activeModel === GEMINI_FAST_MODEL) {
+          throw err;
+        }
+      }
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Gemini organize failed.');
+  }
+
   const { systemInstruction, userPrompt } = buildOrganizerPrompts(
     rawText,
     style,
     language,
     dictionary,
     customInstruction,
+    true,
   );
-
-  if (providerId === 'gemini') {
-    if (!isNonEmptyEnv('GEMINI_API_KEY')) {
-      throw new Error('GEMINI_API_KEY is not configured on the server.');
-    }
-    const ai = getGeminiClient();
-    const isThinkingModel = model === 'gemini-helium' || model === 'gemini-4-hydrogen';
-    const result = await ai.interactions.create({
-      model,
-      input: userPrompt,
-      system_instruction: systemInstruction,
-      ...(isThinkingModel ? { generation_config: { thinking_level: 'minimal' as const } } : {}),
-      store: false,
-    });
-    const text = result.output_text?.trim() ?? '';
-    if (!text) {
-      throw new Error('Gemini returned an empty response.');
-    }
-    return text;
-  }
-
-  return organizeWithOpenAICompatible(providerId, model, systemInstruction, userPrompt);
+  const rawOutput = await organizeWithOpenAICompatible(providerId, model, systemInstruction, userPrompt);
+  const { text: organizedText, detectedStyle, detectedLanguage } = extractInlineMetaTags(rawOutput, style, language);
+  return { organizedText: organizedText || rawOutput.trim(), companionText: '', companionLanguage: 'auto', detectedStyle, detectedLanguage, modelUsed: model };
 }
 
 function formatErrorMessage(err: unknown): { status: number; message: string } {
@@ -587,6 +823,25 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '20mb' }));
 
+  // Allow requests from the KOW browser extension (Chrome/Edge/Brave/Firefox) without opening arbitrary websites.
+  app.use('/api', (req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    if (
+      typeof origin === 'string' &&
+      (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://'))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   // GET /api/providers — lists all supported AI adapters and whether their server env var is set.
   app.get('/api/providers', (_req: Request, res: Response) => {
     res.json({ providers: getProviders() });
@@ -621,7 +876,7 @@ async function startServer() {
 
       const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
 
-      // Single-step fast path for Gemini (transcribe + organize in one round-trip).
+      // Single-step fast path for Gemini (transcribe + detect spoken style + organize in one round-trip).
       if (safeProvider === 'gemini' && isNonEmptyEnv('GEMINI_API_KEY')) {
         try {
           const fast = await transcribeAndOrganizeWithGeminiFast(
@@ -636,13 +891,21 @@ async function startServer() {
           res.json({
             rawText: fast.rawText,
             organizedText: fast.organizedText,
+            companionText: fast.companionText || undefined,
+            companionLanguage: fast.companionText ? fast.companionLanguage : undefined,
+            detectedStyle: fast.detectedStyle,
+            detectedLanguage: fast.detectedLanguage,
             transcriberUsed: 'gemini',
             organizerUsed: 'gemini',
-            modelUsed: safeModel,
+            modelUsed: fast.modelUsed,
           });
           return;
-        } catch {
-          // Gracefully fall back to 2-step transcription + organization if model rejects inline audio JSON.
+        } catch (fastErr) {
+          // Do not double-wait on fatal auth/quota/timeout errors.
+          if (isFatalProviderError(fastErr) || (fastErr as { isTimeout?: boolean })?.isTimeout) {
+            throw fastErr;
+          }
+          // Otherwise fall back to dedicated 2-step transcription + organization.
         }
       }
 
@@ -652,7 +915,7 @@ async function startServer() {
         normalizedMime,
       );
 
-      const organizedText = await organizeText(
+      const organized = await organizeText(
         safeProvider,
         safeModel,
         rawText,
@@ -664,10 +927,14 @@ async function startServer() {
 
       res.json({
         rawText,
-        organizedText,
+        organizedText: organized.organizedText,
+        companionText: organized.companionText || undefined,
+        companionLanguage: organized.companionText ? organized.companionLanguage : undefined,
+        detectedStyle: organized.detectedStyle,
+        detectedLanguage: organized.detectedLanguage,
         transcriberUsed,
         organizerUsed: safeProvider,
-        modelUsed: safeModel,
+        modelUsed: organized.modelUsed,
       });
     } catch (err) {
       const formatted = formatErrorMessage(err);
@@ -696,7 +963,7 @@ async function startServer() {
       const safeDict = sanitizeDictionary(dictionary);
       const safeCustomInstruction = sanitizeCustomInstruction(customInstruction);
 
-      const organizedText = await organizeText(
+      const organized = await organizeText(
         safeProvider,
         safeModel,
         rawText.trim(),
@@ -708,10 +975,14 @@ async function startServer() {
 
       res.json({
         rawText: rawText.trim(),
-        organizedText,
+        organizedText: organized.organizedText,
+        companionText: organized.companionText || undefined,
+        companionLanguage: organized.companionText ? organized.companionLanguage : undefined,
+        detectedStyle: organized.detectedStyle,
+        detectedLanguage: organized.detectedLanguage,
         transcriberUsed: safeProvider,
         organizerUsed: safeProvider,
-        modelUsed: safeModel,
+        modelUsed: organized.modelUsed,
       });
     } catch (err) {
       const formatted = formatErrorMessage(err);

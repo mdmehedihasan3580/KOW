@@ -20,8 +20,11 @@ import {
   saveHistory,
   saveSettings,
   saveTheme,
+  trimHistoryKeepingPins,
 } from './lib/storage';
+import { playDoneCue, playStartCue, playStopCue } from './lib/sounds';
 import {
+  LANGUAGE_OPTIONS,
   type CustomAiProfile,
   type DictationEntry,
   type DictationSettings,
@@ -64,13 +67,25 @@ export default function App() {
 
   const [rawText, setRawText] = useState('');
   const [organizedText, setOrganizedText] = useState('');
+  const [companionText, setCompanionText] = useState('');
+  const [companionLanguage, setCompanionLanguage] = useState<OutputLanguage | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingLabel, setProcessingLabel] = useState('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [configNotice, setConfigNotice] = useState<string | null>(null);
+  const [lastVoiceStyle, setLastVoiceStyle] = useState<DictationStyle | null>(null);
+  const [lastVoiceLanguage, setLastVoiceLanguage] = useState<OutputLanguage | null>(null);
 
   const [copiedMain, setCopiedMain] = useState(false);
+  const [copiedCompanion, setCopiedCompanion] = useState(false);
+  const [copiedBoth, setCopiedBoth] = useState(false);
+  const [copiedRaw, setCopiedRaw] = useState(false);
   const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
+  const [failedAudio, setFailedAudio] = useState<{
+    base64: string;
+    mimeType: string;
+    durationSec: number;
+  } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   const recorder = useAudioRecorder();
@@ -176,6 +191,29 @@ export default function App() {
     if (ok) triggerMainCopyFeedback();
   }, [organizedText, triggerMainCopyFeedback]);
 
+  const handleCopyCompanion = useCallback(async () => {
+    const ok = await copyToClipboard(companionText);
+    if (!ok) return;
+    setCopiedCompanion(true);
+    window.setTimeout(() => setCopiedCompanion(false), 1800);
+  }, [companionText]);
+
+  const handleCopyBoth = useCallback(async () => {
+    const parts = [organizedText.trim(), companionText.trim()].filter(Boolean);
+    if (parts.length === 0) return;
+    const ok = await copyToClipboard(parts.join('\n\n'));
+    if (!ok) return;
+    setCopiedBoth(true);
+    window.setTimeout(() => setCopiedBoth(false), 1800);
+  }, [organizedText, companionText]);
+
+  const handleCopyRaw = useCallback(async () => {
+    const ok = await copyToClipboard(rawText);
+    if (!ok) return;
+    setCopiedRaw(true);
+    window.setTimeout(() => setCopiedRaw(false), 1800);
+  }, [rawText]);
+
   const handleCopyEntry = useCallback(async (text: string, id: string) => {
     const ok = await copyToClipboard(text);
     if (!ok) return;
@@ -193,7 +231,7 @@ export default function App() {
         createdAt: new Date().toISOString(),
         wordCount: countWords(entry.organizedText),
       };
-      setHistory((prev) => [next, ...prev].slice(0, 50));
+      setHistory((prev) => trimHistoryKeepingPins([next, ...prev]));
     },
     [],
   );
@@ -215,8 +253,15 @@ export default function App() {
           dictionary: settings.dictionary,
           customInstruction: settings.customInstruction,
         });
+        const appliedStyle = result.detectedStyle ?? settings.style;
+        const appliedLanguage = result.detectedLanguage ?? settings.language;
+        const nextCompanion = result.companionText?.trim() ?? '';
         setRawText(trimmed);
         setOrganizedText(result.organizedText);
+        setCompanionText(nextCompanion);
+        setCompanionLanguage(nextCompanion ? (result.companionLanguage ?? null) : null);
+        setLastVoiceStyle(result.detectedStyle && result.detectedStyle !== settings.style ? result.detectedStyle : null);
+        setLastVoiceLanguage(result.detectedLanguage && result.detectedLanguage !== settings.language ? result.detectedLanguage : null);
 
         if (isTauriDesktop() && settings.autoCopy) {
           const pasted = await pasteTextAtCursor(result.organizedText);
@@ -226,6 +271,8 @@ export default function App() {
           if (copied) triggerMainCopyFeedback();
         }
 
+        if (settings.soundCues) playDoneCue();
+
         const providerLabel =
           activeProfile?.label ||
           providers.find((p) => p.id === result.organizerUsed)?.name ||
@@ -234,8 +281,10 @@ export default function App() {
         pushHistory({
           rawText: trimmed,
           organizedText: result.organizedText,
-          style: settings.style,
-          language: settings.language,
+          companionText: nextCompanion || undefined,
+          companionLanguage: nextCompanion ? result.companionLanguage : undefined,
+          style: appliedStyle,
+          language: appliedLanguage,
           providerId: result.organizerUsed,
           providerName: providerLabel,
           model: result.modelUsed,
@@ -258,6 +307,7 @@ export default function App() {
       settings.customInstruction,
       settings.dictionary,
       settings.language,
+      settings.soundCues,
       settings.style,
       triggerMainCopyFeedback,
     ],
@@ -279,8 +329,15 @@ export default function App() {
           dictionary: settings.dictionary,
           customInstruction: settings.customInstruction,
         });
+        const appliedStyle = result.detectedStyle ?? settings.style;
+        const appliedLanguage = result.detectedLanguage ?? settings.language;
+        const nextCompanion = result.companionText?.trim() ?? '';
         setRawText(result.rawText);
         setOrganizedText(result.organizedText);
+        setCompanionText(nextCompanion);
+        setCompanionLanguage(nextCompanion ? (result.companionLanguage ?? null) : null);
+        setLastVoiceStyle(result.detectedStyle && result.detectedStyle !== settings.style ? result.detectedStyle : null);
+        setLastVoiceLanguage(result.detectedLanguage && result.detectedLanguage !== settings.language ? result.detectedLanguage : null);
 
         if (isTauriDesktop() && settings.autoCopy) {
           const pasted = await pasteTextAtCursor(result.organizedText);
@@ -290,6 +347,9 @@ export default function App() {
           if (copied) triggerMainCopyFeedback();
         }
 
+        if (settings.soundCues) playDoneCue();
+        setFailedAudio(null);
+
         const providerLabel =
           activeProfile?.label ||
           providers.find((p) => p.id === result.organizerUsed)?.name ||
@@ -298,14 +358,17 @@ export default function App() {
         pushHistory({
           rawText: result.rawText,
           organizedText: result.organizedText,
-          style: settings.style,
-          language: settings.language,
+          companionText: nextCompanion || undefined,
+          companionLanguage: nextCompanion ? result.companionLanguage : undefined,
+          style: appliedStyle,
+          language: appliedLanguage,
           providerId: result.organizerUsed,
           providerName: providerLabel,
           model: result.modelUsed,
           durationSec,
         });
       } catch (err) {
+        setFailedAudio({ base64: audioBase64, mimeType, durationSec });
         setErrorMessage(err instanceof Error ? err.message : 'Failed to process recording.');
       } finally {
         setIsProcessing(false);
@@ -322,6 +385,7 @@ export default function App() {
       settings.customInstruction,
       settings.dictionary,
       settings.language,
+      settings.soundCues,
       settings.style,
       triggerMainCopyFeedback,
     ],
@@ -332,6 +396,7 @@ export default function App() {
 
     if (settings.speechEngine === 'device_speech') {
       if (browserSpeech.isListening) {
+        if (settings.soundCues) playStopCue();
         const result = await browserSpeech.stop();
         if (!result.text) {
           setErrorMessage('No speech detected. Try speaking again or switch to AI Audio mode.');
@@ -341,13 +406,16 @@ export default function App() {
         await organizeTextWithActiveAi(result.text, result.durationSec);
       } else {
         setErrorMessage(null);
+        setFailedAudio(null);
         recorder.setError(null);
+        if (settings.soundCues) playStartCue();
         browserSpeech.start(settings.speechLocale);
       }
       return;
     }
 
     if (recorder.isRecording) {
+      if (settings.soundCues) playStopCue();
       const recorded = await recorder.stop();
       if (!recorded) {
         setErrorMessage('Recording was too short. Speak for at least a second.');
@@ -356,7 +424,9 @@ export default function App() {
       await processAudioPayload(recorded.base64, recorded.mimeType, recorded.durationSec);
     } else {
       setErrorMessage(null);
+      setFailedAudio(null);
       browserSpeech.setError(null);
+      if (settings.soundCues) playStartCue();
       await recorder.start();
     }
   }, [
@@ -365,6 +435,7 @@ export default function App() {
     organizeTextWithActiveAi,
     processAudioPayload,
     recorder,
+    settings.soundCues,
     settings.speechEngine,
     settings.speechLocale,
   ]);
@@ -376,6 +447,11 @@ export default function App() {
       recorder.cancel();
     }
   }, [browserSpeech, recorder, settings.speechEngine]);
+
+  const handleRetryAudio = useCallback(async () => {
+    if (!failedAudio || isProcessing) return;
+    await processAudioPayload(failedAudio.base64, failedAudio.mimeType, failedAudio.durationSec);
+  }, [failedAudio, isProcessing, processAudioPayload]);
 
   const handleUploadAudio = useCallback(
     async (file: File) => {
@@ -408,6 +484,11 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code === 'Escape' && isListening) {
+        event.preventDefault();
+        handleCancelRecording();
+        return;
+      }
       if (activeTab !== 'dictate') return;
       if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
         return;
@@ -422,7 +503,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, handleToggleRecording]);
+  }, [activeTab, handleCancelRecording, handleToggleRecording, isListening]);
 
   // Listen to native Windows global shortcut (Ctrl+Shift+Space) dispatched from Rust/Tauri.
   useEffect(() => {
@@ -532,8 +613,40 @@ export default function App() {
   const handleLoadEntry = (entry: DictationEntry) => {
     setRawText(entry.rawText);
     setOrganizedText(entry.organizedText);
+    setCompanionText(entry.companionText ?? '');
+    setCompanionLanguage(entry.companionLanguage ?? null);
+    setLastVoiceStyle(null);
+    setLastVoiceLanguage(entry.language !== settings.language ? entry.language : null);
     setErrorMessage(null);
     setActiveTab('dictate');
+  };
+
+  const handleTogglePinEntry = (id: string) => {
+    setHistory((prev) =>
+      trimHistoryKeepingPins(
+        prev.map((item) => (item.id === id ? { ...item, pinned: !item.pinned } : item)),
+      ),
+    );
+  };
+
+  const handleExportHistory = () => {
+    if (history.length === 0) return;
+    const sections = history.map((entry) => {
+      const header = `## ${entry.pinned ? '[Pinned] ' : ''}${entry.style} · ${entry.createdAt}`;
+      const body = entry.companionText
+        ? `${entry.organizedText}\n\n---\n${entry.companionText}`
+        : entry.organizedText;
+      return `${header}\n\n${body}`;
+    });
+    const blob = new Blob([sections.join('\n\n====================\n\n')], {
+      type: 'text/markdown;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'kow-history.md';
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleDeleteEntry = (id: string) => {
@@ -544,6 +657,13 @@ export default function App() {
     errorMessage ||
     (settings.speechEngine === 'device_speech' ? browserSpeech.error : recorder.error);
 
+  const headerCopyLabel = useMemo(() => {
+    if (!companionText.trim()) return 'Copy Output';
+    const langId = lastVoiceLanguage ?? settings.language;
+    const label = LANGUAGE_OPTIONS.find((l) => l.id === langId)?.label;
+    return langId !== 'auto' && label ? `Copy ${label}` : 'Copy Output';
+  }, [companionText, lastVoiceLanguage, settings.language]);
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--kow-background)] text-[var(--kow-text)] transition-colors">
       <Header
@@ -553,6 +673,7 @@ export default function App() {
         onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         hasCopyableText={organizedText.trim().length > 0}
         copiedLatest={copiedMain}
+        copyLabel={headerCopyLabel}
         onCopyLatest={handleCopyOrganized}
       />
 
@@ -570,10 +691,19 @@ export default function App() {
             audioLevelRef={recorder.levelRef}
             rawText={rawText}
             organizedText={organizedText}
+            companionText={companionText}
+            companionLanguage={companionLanguage}
+            detectedStyle={lastVoiceStyle}
+            detectedLanguage={lastVoiceLanguage}
             errorMessage={combinedError}
             copiedState={copiedMain}
+            copiedCompanionState={copiedCompanion}
+            copiedBothState={copiedBoth}
+            copiedRawState={copiedRaw}
+            hasRetryAudio={failedAudio !== null}
             onToggleRecording={handleToggleRecording}
             onCancelRecording={handleCancelRecording}
+            onRetryAudio={handleRetryAudio}
             onUploadAudio={handleUploadAudio}
             onUpdateStyle={handleUpdateStyle}
             onUpdateLanguage={handleUpdateLanguage}
@@ -582,11 +712,20 @@ export default function App() {
             }
             onChangeRawText={setRawText}
             onChangeOrganizedText={setOrganizedText}
+            onChangeCompanionText={setCompanionText}
             onOrganizeRawText={handleOrganizeRawText}
             onCopyOrganized={handleCopyOrganized}
+            onCopyCompanion={handleCopyCompanion}
+            onCopyBoth={handleCopyBoth}
+            onCopyRaw={handleCopyRaw}
             onClearAll={() => {
               setRawText('');
               setOrganizedText('');
+              setCompanionText('');
+              setCompanionLanguage(null);
+              setLastVoiceStyle(null);
+              setLastVoiceLanguage(null);
+              setFailedAudio(null);
               setErrorMessage(null);
               recorder.setError(null);
               browserSpeech.setError(null);
@@ -601,8 +740,10 @@ export default function App() {
             onCopyEntry={handleCopyEntry}
             copiedId={copiedHistoryId}
             onLoadEntry={handleLoadEntry}
+            onTogglePin={handleTogglePinEntry}
             onDeleteEntry={handleDeleteEntry}
-            onClearHistory={() => setHistory([])}
+            onExportHistory={handleExportHistory}
+            onClearHistory={() => setHistory((prev) => prev.filter((item) => item.pinned))}
             onGoToDictate={() => setActiveTab('dictate')}
           />
         )}
@@ -626,6 +767,9 @@ export default function App() {
             }
             onToggleKeepRaw={() =>
               setSettings((prev) => ({ ...prev, keepRawTranscript: !prev.keepRawTranscript }))
+            }
+            onToggleSoundCues={() =>
+              setSettings((prev) => ({ ...prev, soundCues: !prev.soundCues }))
             }
             onAddWord={handleAddWord}
             onRemoveWord={handleRemoveWord}

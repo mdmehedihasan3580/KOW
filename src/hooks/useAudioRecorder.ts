@@ -190,8 +190,30 @@ export function useAudioRecorder() {
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
-      resolveStopRef.current = resolve;
-      recorder.stop();
+      const safetyTimer = window.setTimeout(() => {
+        if (resolveStopRef.current === wrappedResolve) {
+          resolveStopRef.current = null;
+          releaseResources();
+          setIsRecording(false);
+          recorderRef.current = null;
+          resolve(null);
+        }
+      }, 2000);
+      const wrappedResolve = (audio: RecordedAudio | null) => {
+        window.clearTimeout(safetyTimer);
+        resolve(audio);
+      };
+      resolveStopRef.current = wrappedResolve;
+      try {
+        recorder.stop();
+      } catch {
+        window.clearTimeout(safetyTimer);
+        resolveStopRef.current = null;
+        releaseResources();
+        setIsRecording(false);
+        recorderRef.current = null;
+        resolve(null);
+      }
     });
   }, [releaseResources]);
 

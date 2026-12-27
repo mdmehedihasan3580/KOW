@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KOW</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <svg viewBox="0 0 120 34" height="19" aria-label="KOW" role="img">
+          <g fill="currentColor" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="29" letter-spacing="-1">
+            <text x="0" y="27">K</text>
+            <text x="65" y="27">W</text>
+          </g>
+          <circle cx="43" cy="17" r="11" fill="none" stroke="var(--primary)" stroke-width="5.2" />
+        </svg>
+      </div>
+      <div class="header-actions">
+        <button id="open-tab-btn" class="icon-btn" type="button" title="Open in full tab" aria-label="Open in full tab">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 3h6v6" />
+            <path d="M10 14 21 3" />
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+          </svg>
+        </button>
+        <button id="settings-btn" class="icon-btn" type="button" title="Connection settings" aria-label="Connection settings">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- Optional Settings Panel (Server URL only — no API keys stored in browser) -->
+      <section id="settings-panel" class="settings-panel hidden">
+        <label class="field-label" for="server-url-input">KOW Server URL</label>
+        <div class="url-row">
+          <input id="server-url-input" type="url" placeholder="https://your-kow-app.run.app" />
+          <button id="save-url-btn" class="btn-secondary" type="button">Save</button>
+        </div>
+        <p class="hint">
+          Connects to your running KOW server (or local <code>http://localhost:3000</code>). API keys stay on the server.
+        </p>
+      </section>
+
+      <!-- Capture Card -->
+      <section class="card capture-card">
+        <div class="capture-top">
+          <button id="record-btn" class="btn-primary" type="button">
+            <span id="record-dot" class="record-dot hidden"></span>
+            <span id="record-label">Start Dictating</span>
+          </button>
+          <span id="timer" class="timer hidden">00:00</span>
+          <button id="cancel-btn" class="btn-ghost hidden" type="button">Cancel</button>
+        </div>
+
+        <div class="modes" role="radiogroup" aria-label="Output mode">
+          <button class="mode-chip active" data-style="clean" type="button">Clean</button>
+          <button class="mode-chip" data-style="email" type="button">Email</button>
+          <button class="mode-chip" data-style="chat" type="button">Chat</button>
+          <button class="mode-chip" data-style="bullets" type="button">Bullets</button>
+          <button class="mode-chip" data-style="ai_command" type="button">AI Command</button>
+        </div>
+
+        <div class="lang-row">
+          <span class="mini-label">Language</span>
+          <div class="lang-group">
+            <button class="lang-btn active" data-lang="auto" type="button">Auto</button>
+            <button class="lang-btn" data-lang="bn" type="button">বাংলা</button>
+            <button class="lang-btn" data-lang="en" type="button">English</button>
+            <button class="lang-btn" data-lang="banglish" type="button">Banglish</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="error-box" class="error-box hidden" role="alert"></div>
+
+      <!-- Primary Organized Output -->
+      <section class="card output-card">
+        <div class="card-head">
+          <span id="primary-title" class="card-title">Organized Output</span>
+          <div class="head-actions">
+            <button id="insert-btn" class="btn-ghost hidden" type="button" title="Insert into active input on this page">Insert</button>
+            <button id="copy-main-btn" class="btn-small" type="button" disabled>Copy</button>
+          </div>
+        </div>
+        <textarea id="organized-text" rows="4" placeholder="Speak naturally or type raw text below..."></textarea>
+      </section>
+
+      <!-- Companion Bilingual Output (shown only when translated) -->
+      <section id="companion-card" class="card output-card hidden">
+        <div class="card-head">
+          <span id="companion-title" class="card-title">Original</span>
+          <div class="head-actions">
+            <button id="copy-both-btn" class="btn-ghost" type="button">Both</button>
+            <button id="copy-companion-btn" class="btn-small-outline" type="button">Copy</button>
+          </div>
+        </div>
+        <textarea id="companion-text" rows="3"></textarea>
+      </section>
+
+      <!-- Compact Raw Text Input / Transcript -->
+      <section class="card raw-card">
+        <div class="card-head">
+          <span class="card-title-muted">Raw Transcript</span>
+          <div class="head-actions">
+            <button id="copy-raw-btn" class="btn-ghost" type="button" disabled>Copy</button>
+            <button id="organize-btn" class="btn-link" type="button" disabled>Organize</button>
+          </div>
+        </div>
+        <textarea id="raw-text" rows="2" placeholder="Paste or dictate text..."></textarea>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

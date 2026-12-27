@@ -1,6 +1,6 @@
 export type ProviderId = 'gemini' | 'grok' | 'openai' | 'groq' | 'custom';
 
-export type DictationStyle = 'clean' | 'structured' | 'email' | 'chat' | 'bullets';
+export type DictationStyle = 'clean' | 'structured' | 'email' | 'chat' | 'bullets' | 'ai_command';
 
 export type OutputLanguage = 'auto' | 'bn' | 'en' | 'banglish';
 
@@ -31,6 +31,8 @@ export interface DictationEntry {
   createdAt: string;
   rawText: string;
   organizedText: string;
+  companionText?: string;
+  companionLanguage?: OutputLanguage;
   style: DictationStyle;
   language: OutputLanguage;
   providerId: ProviderId;
@@ -38,6 +40,7 @@ export interface DictationEntry {
   model: string;
   durationSec: number;
   wordCount: number;
+  pinned?: boolean;
 }
 
 export interface DictationSettings {
@@ -52,12 +55,17 @@ export interface DictationSettings {
   customInstruction: string;
   autoCopy: boolean;
   keepRawTranscript: boolean;
+  soundCues: boolean;
   dictionary: string[];
 }
 
 export interface TranscribeAndOrganizeResult {
   rawText: string;
   organizedText: string;
+  companionText?: string;
+  companionLanguage?: OutputLanguage;
+  detectedStyle?: DictationStyle;
+  detectedLanguage?: OutputLanguage;
   transcriberUsed: ProviderId;
   organizerUsed: ProviderId;
   modelUsed: string;
@@ -66,13 +74,15 @@ export interface TranscribeAndOrganizeResult {
 export const STYLE_OPTIONS: Array<{
   id: DictationStyle;
   label: string;
+  shortHint: string;
   hint: string;
 }> = [
-  { id: 'clean', label: 'Clean', hint: 'Removes fillers and fixes grammar while keeping your voice.' },
-  { id: 'structured', label: 'Structured', hint: 'Organizes rambling speech into clear, crisp paragraphs.' },
-  { id: 'email', label: 'Email', hint: 'Polished, ready-to-send email with a concise subject line.' },
-  { id: 'chat', label: 'Chat', hint: 'Short, natural message suitable for WhatsApp, Slack, or Discord.' },
-  { id: 'bullets', label: 'Bullets', hint: 'Distills key ideas and action items into a neat bullet list.' },
+  { id: 'clean', label: 'Clean', shortHint: 'Polished text', hint: 'Removes fillers and fixes grammar while keeping your voice.' },
+  { id: 'structured', label: 'Structured', shortHint: 'Clear paragraphs', hint: 'Organizes rambling speech into clear, crisp paragraphs.' },
+  { id: 'email', label: 'Email', shortHint: 'Ready to send', hint: 'Polished, ready-to-send email with a concise subject line.' },
+  { id: 'chat', label: 'Chat', shortHint: 'Quick message', hint: 'Short, natural message suitable for WhatsApp, Slack, or Discord.' },
+  { id: 'bullets', label: 'Bullets', shortHint: 'Key points', hint: 'Distills key ideas and action items into a neat bullet list.' },
+  { id: 'ai_command', label: 'AI Command', shortHint: 'Ready prompt', hint: 'Turns spoken ideas into a clear, ready-to-paste prompt for any AI.' },
 ];
 
 export const LANGUAGE_OPTIONS: Array<{
@@ -95,7 +105,7 @@ export const SPEECH_LOCALE_OPTIONS: Array<{
 ];
 
 export const DEFAULT_MODELS: Record<ProviderId, string> = {
-  gemini: 'gemini-helium',
+  gemini: 'gemini-3.5-flash-lite',
   grok: 'grok-3-mini',
   openai: 'gpt-4o-mini',
   groq: 'llama-3.3-70b-versatile',
@@ -114,5 +124,6 @@ export const DEFAULT_SETTINGS: DictationSettings = {
   customInstruction: '',
   autoCopy: true,
   keepRawTranscript: true,
+  soundCues: true,
   dictionary: [],
 };

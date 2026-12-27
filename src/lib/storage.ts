@@ -78,7 +78,8 @@ export function sanitizeImportedSettings(raw: unknown): DictationSettings {
       parsed.style === 'structured' ||
       parsed.style === 'email' ||
       parsed.style === 'chat' ||
-      parsed.style === 'bullets'
+      parsed.style === 'bullets' ||
+      parsed.style === 'ai_command'
         ? parsed.style
         : 'clean',
     language:
@@ -95,6 +96,7 @@ export function sanitizeImportedSettings(raw: unknown): DictationSettings {
     autoCopy: typeof parsed.autoCopy === 'boolean' ? parsed.autoCopy : true,
     keepRawTranscript:
       typeof parsed.keepRawTranscript === 'boolean' ? parsed.keepRawTranscript : true,
+    soundCues: typeof parsed.soundCues === 'boolean' ? parsed.soundCues : true,
     dictionary: Array.isArray(parsed.dictionary)
       ? parsed.dictionary
           .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
@@ -122,12 +124,25 @@ export function saveSettings(settings: DictationSettings): void {
   }
 }
 
+export function trimHistoryKeepingPins(entries: DictationEntry[]): DictationEntry[] {
+  const pinned: DictationEntry[] = [];
+  const regular: DictationEntry[] = [];
+  for (const entry of entries) {
+    if (entry.pinned) {
+      pinned.push(entry);
+    } else if (regular.length < MAX_HISTORY_ITEMS) {
+      regular.push(entry);
+    }
+  }
+  return [...pinned, ...regular];
+}
+
 export function loadHistory(): DictationEntry[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.slice(0, MAX_HISTORY_ITEMS) : [];
+    return Array.isArray(parsed) ? trimHistoryKeepingPins(parsed) : [];
   } catch {
     return [];
   }
@@ -135,7 +150,7 @@ export function loadHistory(): DictationEntry[] {
 
 export function saveHistory(entries: DictationEntry[]): void {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, MAX_HISTORY_ITEMS)));
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(trimHistoryKeepingPins(entries)));
   } catch {
     // Ignore quota errors in restricted environments.
   }

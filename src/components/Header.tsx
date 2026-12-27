@@ -10,6 +10,7 @@ interface HeaderProps {
   onToggleTheme: () => void;
   hasCopyableText: boolean;
   copiedLatest: boolean;
+  copyLabel?: string;
   onCopyLatest: () => void;
 }
 
@@ -26,6 +27,7 @@ export function Header({
   onToggleTheme,
   hasCopyableText,
   copiedLatest,
+  copyLabel,
   onCopyLatest,
 }: HeaderProps) {
   return (
@@ -88,7 +90,7 @@ export function Header({
             className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-[var(--kow-primary)] hover:bg-[var(--kow-primary-hover)] text-[var(--kow-on-primary)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kow-primary)]"
           >
             {copiedLatest ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedLatest ? 'Copied' : 'Copy Output'}</span>
+            <span>{copiedLatest ? 'Copied' : (copyLabel || 'Copy Output')}</span>
           </button>
         </div>
       </div>
